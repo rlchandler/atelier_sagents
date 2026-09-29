@@ -39,7 +39,7 @@ defmodule Atelier.Runtime.Sagents.Observability do
   alias Atelier.Correlation.Ambient
   alias Atelier.Traces.Capture
   alias Atelier.Traces.Redactor
-  alias Atelier.Runtime.Sagents.Serializer
+  alias Atelier.Runtime.LangChain.Serializer
   alias Sagents.State
 
   require Logger

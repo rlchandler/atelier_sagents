@@ -51,6 +51,11 @@ defmodule AtelierSagents.MixProject do
   defp deps do
     [
       {:atelier, in_umbrella: true},
+
+      # Sagents is a layer on LangChain, so its messages *are* LangChain
+      # messages — and the conversion between those and the stored trace format
+      # is one thing, not two that have to agree. `atelier_langchain` owns it.
+      {:atelier_langchain, in_umbrella: true},
       {:sagents, "~> 0.7.0"},
       {:langchain, "~> 0.4"},
       {:postgrex, ">= 0.0.0", only: :test}

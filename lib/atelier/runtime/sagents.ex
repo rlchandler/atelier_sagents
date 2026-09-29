@@ -35,13 +35,11 @@ defmodule Atelier.Runtime.Sagents do
 
   require Logger
 
-  alias Atelier.Config
   alias Atelier.Definition
-  alias Atelier.Providers
+  alias Atelier.Runtime.LangChain.Models
+  alias Atelier.Runtime.LangChain.Replay
+  alias Atelier.Runtime.LangChain.Tools, as: LangChainTools
   alias Atelier.Request
-  alias Atelier.Tools
-  alias Atelier.Tools.Modules
-  alias LangChain.Function
   alias LangChain.Message
   alias Sagents.Agent
   alias Sagents.Middleware
@@ -64,39 +62,19 @@ defmodule Atelier.Runtime.Sagents do
 
   ## Replay -----------------------------------------------------------------
 
-  # One request, one response, no agent, no chain.
-  #
-  # `ChatModel.call/3` and never `LLMChain.run/2` — that is the whole safety
-  # property of this mode. A chain runner executes the tool functions; a direct
-  # call returns a `%ToolCall{}` to look at. The tools handed over here carry
-  # stub functions that are never reached, because a request that could carry
-  # executable code would make the guarantee depend on nobody making a mistake.
-  defp replay(definition, input, opts) do
-    started = System.monotonic_time(:millisecond)
-
-    with {:ok, request} <- Request.build(definition, input, opts),
-         {:ok, model} <- definition_model(definition, opts) do
-      messages = replay_messages(request)
-      tools = replay_tools(request)
-
-      case call(model, messages, tools) do
-        {:ok, response} ->
-          {:ok, one_turn(request, response, System.monotonic_time(:millisecond) - started)}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end
-  end
+  # A replay involves no agent and no middleware — one call to a chat model —
+  # so it is not this framework's at all. `Atelier.Runtime.LangChain.Replay`
+  # does it for every adapter built on LangChain, and the guarantee it carries
+  # is the same one: nothing here can execute a tool.
+  defp replay(definition, input, opts), do: Replay.run(definition, input, opts)
 
   @doc false
-  # The messages and tool definitions a captured request rebuilds into — what
-  # a replay sends, minus the model. For a host's fidelity test: an unedited
+  # The messages and tool definitions a captured request rebuilds into — what a
+  # replay sends, minus the model. For a host's fidelity test: an unedited
   # capture has to rebuild into the request that was sent, or no comparison
   # built on a replay means anything.
   @impl Atelier.Runtime
-  def rebuild_request(request) when is_map(request),
-    do: {replay_messages(request), replay_tools(request)}
+  def rebuild_request(request) when is_map(request), do: Replay.rebuild(request)
 
   @doc false
   # Where capture hooks into a Sagents turn: first in the stack, so it sees
@@ -105,73 +83,6 @@ defmodule Atelier.Runtime.Sagents do
   # of this package.
   @impl Atelier.Runtime
   def capture_middleware(opts), do: {Atelier.Runtime.Sagents.Observability, opts}
-
-  defp call(model, messages, tools) do
-    module = model.__struct__
-    module.call(model, messages, tools)
-  rescue
-    error -> {:error, Exception.message(error)}
-  catch
-    :exit, reason -> {:error, "provider call exited: #{inspect(reason)}"}
-  end
-
-  defp replay_messages(request) do
-    system =
-      for text <- [request["system"]],
-          is_binary(text) and text != "",
-          do: Message.new_system!(text)
-
-    system ++ messages_from(request["messages"] || [])
-  end
-
-  # Schemas with unreachable bodies: the model is told what it could call, and
-  # nothing here can call it.
-  defp replay_tools(request) do
-    Enum.map(request["tools"] || [], fn tool ->
-      Function.new!(%{
-        name: tool["name"],
-        description: tool["description"],
-        parameters_schema: tool["parameters_schema"] || tool["input_schema"],
-        function: fn _args, _context -> {:ok, ""} end
-      })
-    end)
-  end
-
-  # A replay is an execution with one interaction, so nothing downstream has to
-  # ask which shape it is looking at.
-  defp one_turn(request, response, latency) do
-    message = extract_message(response)
-    usage = usage_of(message)
-
-    %{
-      mode: :replay,
-      interactions: [
-        %{
-          "request" => request,
-          "response" => %{"content" => content_of(message)},
-          "tool_calls" => Enum.map(tool_calls_of(message), &tool_call/1),
-          "tool_results" => [],
-          "token_usage" => usage,
-          "latency_ms" => latency
-        }
-      ],
-      final_message: %{"content" => content_of(message)},
-      token_usage: usage,
-      latency_ms: latency
-    }
-  end
-
-  # A provider may answer with a message or a list of them.
-  defp extract_message([message | _]), do: message
-  defp extract_message(message), do: message
-
-  defp tool_calls_of(%{tool_calls: calls}) when is_list(calls), do: calls
-  defp tool_calls_of(_message), do: []
-
-  defp usage_of(%{metadata: %{usage: usage}}) when is_map(usage),
-    do: Map.take(usage, [:input, :output]) |> Map.new(fn {k, v} -> {to_string(k), v} end)
-
-  defp usage_of(_message), do: %{}
 
   ## Execution --------------------------------------------------------------
 
@@ -239,20 +150,20 @@ defmodule Atelier.Runtime.Sagents do
   """
   @impl Atelier.Runtime
   def build(%Definition{} = definition, opts \\ []) do
-    with {:ok, model} <- resolve_model(definition, opts) do
+    with {:ok, model} <- Models.resolve(definition, opts) do
       attrs =
         %{
           agent_id: Keyword.get(opts, :agent_id, scratch_id()),
           model: model,
           base_system_prompt:
             Keyword.get(opts, :system_prompt) || system_prompt(definition, opts),
-          tools: given_tools(opts) || tools(definition, opts),
+          tools: LangChainTools.given(opts) || LangChainTools.for_definition(definition, opts),
           tool_context: Keyword.get(opts, :tool_context, %{}),
           middleware: middleware(definition, opts, model)
         }
         |> put_optional(
           :fallback_models,
-          Keyword.get(opts, :fallback_models) || fallback_models(definition, opts)
+          Keyword.get(opts, :fallback_models) || Models.fallbacks(definition, opts)
         )
         |> put_optional(:mode, Keyword.get(opts, :agent_mode))
         |> put_optional(:max_runs, Keyword.get(opts, :max_turns))
@@ -261,13 +172,6 @@ defmodule Atelier.Runtime.Sagents do
         nil -> Agent.new(attrs)
         replace -> Agent.new(attrs, replace_default_middleware: replace)
       end
-    end
-  end
-
-  defp resolve_model(definition, opts) do
-    case Keyword.get(opts, :chat_model) do
-      nil -> definition_model(definition, opts)
-      model -> {:ok, model}
     end
   end
 
@@ -331,7 +235,7 @@ defmodule Atelier.Runtime.Sagents do
   # Public only so a host can assert what its provider table builds without
   # standing up an agent — every middleware a real definition names would
   # have to be satisfiable for that, which is a different test.
-  def chat_model_for(definition, opts), do: definition_model(definition, opts)
+  def chat_model_for(definition, opts), do: Models.for_definition(definition, opts)
 
   @doc """
   A chat model from a spec, and no agent.
@@ -350,118 +254,13 @@ defmodule Atelier.Runtime.Sagents do
   @spec chat_model(map(), keyword()) :: {:ok, struct()} | {:error, term()}
   def chat_model(spec, opts \\ []) when is_map(spec) do
     spec = Map.new(spec, fn {k, v} -> {to_string(k), v} end)
-    build_model(spec, %Definition{agent_key: "chat_model"}, Keyword.get(opts, :model_opts, []))
+    Models.build(spec, %Definition{agent_key: "chat_model"}, Keyword.get(opts, :model_opts, []))
   end
 
   # The definition's own fallbacks, built the way its model is. One that
   # cannot be built here — a provider this node has no key for — is left
   # out rather than failing the agent: a backup that is not available is
   # not a reason the primary cannot run.
-  defp fallback_models(definition, opts) do
-    model_opts = Keyword.get(opts, :model_opts, [])
-
-    case definition.fallback_models |> List.wrap() do
-      [] ->
-        nil
-
-      specs ->
-        specs
-        |> Enum.map(&Map.new(&1, fn {k, v} -> {to_string(k), v} end))
-        |> Enum.flat_map(fn spec ->
-          case build_model(spec, definition, model_opts) do
-            {:ok, model} -> [model]
-            {:error, _reason} -> []
-          end
-        end)
-        |> case do
-          [] -> nil
-          models -> models
-        end
-    end
-  end
-
-  defp definition_model(definition, opts) do
-    spec =
-      case Keyword.get(opts, :model) do
-        nil -> definition.model
-        override -> override
-      end
-
-    build_model(spec || %{}, definition, Keyword.get(opts, :model_opts, []))
-  end
-
-  defp build_model(spec, definition, model_opts) do
-    provider = Map.get(spec, "provider")
-    model = Map.get(spec, "model")
-
-    case {Providers.config(provider), model} do
-      {nil, _} when is_binary(provider) -> {:error, {:no_provider, provider}}
-      {nil, _} -> {:error, :no_provider}
-      {_settings, nil} -> {:error, :no_model}
-      {settings, model} -> construct(settings, model, spec, definition, model_opts)
-    end
-  end
-
-  defp construct(settings, model, spec, definition, model_opts) do
-    case Keyword.fetch(settings, :module) do
-      {:ok, module} ->
-        attrs = model_attrs(settings, model, spec, definition, model_opts)
-        apply_new(module, attrs)
-
-      :error ->
-        {:error, :no_provider_module}
-    end
-  end
-
-  # Everything the definition already knows, plus what only config can say.
-  # `model_opts` wins over the definition, which is how one fixture runs
-  # against several models without the definition being edited.
-  defp model_attrs(settings, model, spec, definition, model_opts) do
-    settings
-    |> Keyword.drop([:module, :api_key])
-    |> Map.new()
-    |> Map.put(:model, model)
-    |> put_present(:api_key, Providers.api_key(settings))
-    |> put_present(:temperature, model_opts[:temperature] || Map.get(spec, "temperature"))
-    |> put_present(:stream, first_present(model_opts[:stream], Map.get(spec, "stream")))
-    |> put_structured(model_opts[:json_schema] || definition.output_schema)
-  end
-
-  # A definition that declares an output schema is a definition asking for
-  # structured output, and it is already stored. Making the caller pass it
-  # again through `model_opts` is how a step that works in the builder comes
-  # back as prose in production.
-  defp put_structured(attrs, nil), do: attrs
-
-  defp put_structured(attrs, schema),
-    do: attrs |> Map.put(:json_response, true) |> Map.put(:json_schema, schema)
-
-  # `||` would lose an explicit `false`, and "do not stream" is a real answer.
-  defp first_present(nil, fallback), do: fallback
-  defp first_present(value, _fallback), do: value
-
-  defp put_present(attrs, _key, nil), do: attrs
-  defp put_present(attrs, _key, ""), do: attrs
-  defp put_present(attrs, key, value), do: Map.put(attrs, key, value)
-
-  # `new/1` where a chat model offers it, `new!/1` where it does not. A
-  # provider module that raises on bad attrs should not take the run with it:
-  # "this model could not be built" is a result, not an exception.
-  defp apply_new(module, attrs) do
-    cond do
-      Code.ensure_loaded?(module) and function_exported?(module, :new, 1) ->
-        module.new(attrs)
-
-      Code.ensure_loaded?(module) and function_exported?(module, :new!, 1) ->
-        {:ok, module.new!(attrs)}
-
-      true ->
-        {:error, {:unusable_provider_module, module}}
-    end
-  rescue
-    error -> {:error, Exception.message(error)}
-  end
-
   # The definition's prompt with its context variables filled — the same
   # substitution production does, through the same code, so an experiment and a
   # deploy cannot render the prompt differently.
@@ -485,107 +284,6 @@ defmodule Atelier.Runtime.Sagents do
         )
 
         prompt
-    end
-  end
-
-  # Schemas from the catalog, behaviour from the host. A named tool with no
-  # contract or no implementation is dropped rather than sent as a hole:
-  # publishing already refuses that definition, and a run may be more forgiving
-  # than a publish.
-  #
-  # `:integration` unless told otherwise: `run/3` always says which mode it
-  # wants, so the default is met only by a host building an agent for
-  # production, and production runs real tools. It used to default to
-  # `:stubbed`, which handed a host that forgot to say otherwise an agent whose
-  # every tool answered "no stub" — an error that reads as the tool's own.
-  defp tools(definition, opts) do
-    stubs = Keyword.get(opts, :tool_stubs, %{})
-    mode = Keyword.get(opts, :mode, :integration)
-
-    definition.tools
-    |> List.wrap()
-    |> Enum.map(&{&1, Tools.get(&1)})
-    |> Enum.reject(fn {_name, contract} -> is_nil(contract) end)
-    |> Enum.map(fn {name, contract} -> function(name, contract, mode, stubs) end)
-  end
-
-  # A caller may pass tools directly — the assistant does, for a surface's
-  # actions. Those arrive as `Atelier.Tools.Spec`, which names no framework,
-  # so converting them into this one's function type is our job. Anything
-  # else passed through is assumed to be already in that type.
-  defp given_tools(opts) do
-    case Keyword.get(opts, :tools) do
-      nil -> nil
-      tools -> Enum.map(tools, &from_spec/1)
-    end
-  end
-
-  defp from_spec(%Atelier.Tools.Spec{} = spec) do
-    Function.new!(%{
-      name: spec.name,
-      description: spec.description,
-      parameters_schema: spec.schema,
-      function: spec.run
-    })
-  end
-
-  defp from_spec(other), do: other
-
-  # An implementation that exports `build/1` shapes its own function; the
-  # rest get one wrapped around `run/2`, with the contract's required
-  # arguments checked before the code sees them.
-  defp function(name, contract, :integration, _stubs) do
-    module = Tools.implementation(name)
-
-    if Config.exports?(module, :build, 1) do
-      module.build(%{
-        "name" => name,
-        "description" => contract.description,
-        "input_schema" => contract.input_schema
-      })
-    else
-      Function.new!(%{
-        name: name,
-        description: contract.description || "",
-        parameters_schema: contract.input_schema,
-        function: fn args, context ->
-          case Modules.check_args(args, contract.input_schema) do
-            :ok -> Tools.invoke(name, args, context)
-            {:error, message} -> {:error, message}
-          end
-        end
-      })
-    end
-  end
-
-  defp function(name, contract, mode, stubs) do
-    Function.new!(%{
-      name: name,
-      description: contract.description || "",
-      parameters_schema: contract.input_schema,
-      function: fn args, context -> invoke(name, args, context, mode, stubs) end
-    })
-  end
-
-  # The whole safety story in one function: `:stubbed` never runs the real
-  # thing, and answers from the case's stubs or says plainly that there was
-  # none.
-
-  defp invoke(name, _args, _context, _mode, stubs) do
-    case Map.get(stubs, name) || Map.get(stubs, to_string(name)) do
-      nil ->
-        {:error,
-         "no stub for #{name}. This run does not execute tools; add a stub to the case " <>
-           "to say what it returns."}
-
-      %{"result" => result} ->
-        {:ok, result}
-
-      %{"error" => message} ->
-        {:error, message}
-
-      result ->
-        {:ok, result}
     end
   end
 
@@ -790,7 +488,7 @@ defmodule Atelier.Runtime.Sagents do
   defp messages_from([]), do: []
 
   defp messages_from(raw) when is_list(raw) do
-    case Atelier.Runtime.Sagents.Serializer.deserialize_messages(raw) do
+    case Atelier.Runtime.LangChain.Serializer.deserialize_messages(raw) do
       restored when length(restored) == length(raw) -> restored
       _ -> Enum.map(raw, &message/1)
     end
@@ -893,7 +591,7 @@ defmodule Atelier.Runtime.Sagents do
   #
   # One implementation, in the serializer, so that what a run reports as the
   # answer and what its trace records are the same sentence.
-  defdelegate text_of(content), to: Atelier.Runtime.Sagents.Serializer
+  defdelegate text_of(content), to: Atelier.Runtime.LangChain.Serializer
 
   defp middleware_name({module, _config}), do: inspect(module)
   defp middleware_name(module) when is_atom(module), do: inspect(module)
