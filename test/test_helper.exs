@@ -6,7 +6,7 @@ Application.put_env(:atelier, :runtime, Atelier.Runtime.Sagents)
 
 # The adapter's suite runs real definitions through a real runtime, so it needs
 # the same repo and seed the control plane's suite uses.
-:ok = Atelier.TestTree.start()
+:ok = Atelier.Test.Tree.start()
 
 Ecto.Adapters.SQL.Sandbox.mode(Atelier.TestRepo, :manual)
 

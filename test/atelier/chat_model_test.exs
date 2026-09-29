@@ -7,9 +7,9 @@ defmodule Atelier.Sagents.ChatModelTest do
   provider table and never builds one.
   """
 
-  use Atelier.DataCase, async: false
+  use Atelier.Test.DataCase, async: false
 
-  alias Atelier.Seed
+  alias Atelier.Test.Seed
 
   setup do
     Seed.seed()

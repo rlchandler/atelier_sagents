@@ -24,13 +24,13 @@ defmodule Atelier.AdapterParityTest do
   which is a paper exercise rather than a test — see `Atelier.Traces.Payload`.
   """
 
-  use Atelier.DataCase, async: false
-  use Atelier.ObservabilityCase
+  use Atelier.Test.DataCase, async: false
+  use Atelier.Test.ObservabilityCase
 
   alias Atelier.Compositions
   alias Atelier.Engine
   alias Atelier.Runtime.LangChain.TestModel
-  alias Atelier.Seed
+  alias Atelier.Test.Seed
 
   @adapters [
     {:sagents, Atelier.Runtime.Sagents},

@@ -6,8 +6,8 @@ defmodule Atelier.Sagents.CaptureEntryTest do
   entry carries; the adapter decides *where* it hooks in. This is that half.
   """
 
-  use Atelier.DataCase, async: false
-  use Atelier.ObservabilityCase
+  use Atelier.Test.DataCase, async: false
+  use Atelier.Test.ObservabilityCase
 
   test "capture hooks in through this framework's observability middleware" do
     assert Atelier.observability_middleware(agent_id: "a", kind: "k") == []

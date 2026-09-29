@@ -7,8 +7,8 @@ defmodule Atelier.CaptureTest do
   back into a runnable request — everything downstream depends on it.
   """
 
-  use Atelier.DataCase, async: false
-  use Atelier.ObservabilityCase
+  use Atelier.Test.DataCase, async: false
+  use Atelier.Test.ObservabilityCase
 
   alias Atelier.Correlation.Ambient
   alias Atelier.Runtime.Sagents.Observability, as: Middleware

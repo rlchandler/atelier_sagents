@@ -5,13 +5,13 @@ defmodule Atelier.MiddlewarePlaceholdersTest do
   publish rather than reaching the middleware unfilled.
   """
 
-  use Atelier.DataCase, async: false
+  use Atelier.Test.DataCase, async: false
 
   import Atelier.Test
 
   alias Atelier.Definition
   alias Atelier.Runtime.Sagents
-  alias Atelier.Seed
+  alias Atelier.Test.Seed
 
   setup do
     Seed.seed()
@@ -30,7 +30,7 @@ defmodule Atelier.MiddlewarePlaceholdersTest do
   end
 
   defp entry(agent),
-    do: Enum.find(agent.middleware, &(&1.module == Atelier.TestMiddleware.OnboardingStructured))
+    do: Enum.find(agent.middleware, &(&1.module == Atelier.Test.Middleware.OnboardingStructured))
 
   test "a {{name}} option is filled from the build context" do
     definition = definition(%{"conversation_id" => "{{agent_id}}", "field" => "{{field}}"})

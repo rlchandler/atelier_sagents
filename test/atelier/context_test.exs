@@ -12,7 +12,7 @@ defmodule Atelier.Sagents.ContextTest do
   The builder's half is `Atelier.ContextTest`, in `atelier`.
   """
 
-  use Atelier.DataCase, async: false
+  use Atelier.Test.DataCase, async: false
 
   import ExUnit.CaptureLog
 
