@@ -1,6 +1,6 @@
-# Each package's suite says which framework its host has, because they share a
-# node: `mix test` at the umbrella root runs all four in one BEAM, so whichever
-# ran last would otherwise decide for everybody.
+# Which framework this suite's host has. Set here rather than in `config/`
+# because a runtime is a host's choice, and this file is where this package
+# says which host it is standing in for.
 # This package *is* the adapter, so its suite runs the real one.
 Application.put_env(:atelier, :runtime, Atelier.Runtime.Sagents)
 
