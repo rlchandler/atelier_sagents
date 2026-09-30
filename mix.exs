@@ -45,7 +45,15 @@ defmodule AtelierSagents.MixProject do
         "ecto.migrate --quiet -r Atelier.TestRepo",
         "test"
       ],
-      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
+      # `format --check-formatted`, not `format`: a check that silently
+      # rewrites your files and then passes is not a check, and this alias is
+      # what CI runs.
+      precommit: [
+        "compile --warnings-as-errors",
+        "deps.unlock --unused",
+        "format --check-formatted",
+        "test"
+      ]
     ]
   end
 
