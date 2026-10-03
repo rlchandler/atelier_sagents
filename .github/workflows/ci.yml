@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
-          for repo in atelier_spec atelier atelier_langchain; do
+          for repo in atelier_spec atelier_runner atelier atelier_langchain; do
             git clone --depth 1 --branch "$BRANCH" \
               "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository_owner }}/$repo.git" \
               "$repo" 2>/dev/null \

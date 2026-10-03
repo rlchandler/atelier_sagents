@@ -63,7 +63,12 @@ defmodule AtelierSagents.MixProject do
   # depends on that adapter instead, and neither reaches `atelier`.
   defp deps do
     [
-      sibling(:atelier),
+      # What runs agents, without the database: a sandbox with no Repo builds
+      # this adapter against the runner alone. The control plane is a test
+      # dependency — the seed, the stub tools and the conformance suite are
+      # `atelier`'s and stand in for a host's database here.
+      sibling(:atelier_runner),
+      sibling(:atelier, only: :test),
 
       # Sagents is a layer on LangChain, so its messages *are* LangChain
       # messages — and the conversion between those and the stored trace format

@@ -409,7 +409,7 @@ defmodule Atelier.Runtime.Sagents do
   # A definition names middleware; the host says which module that is. An entry
   # naming something unregistered is dropped here and refused at the gate.
   defp entry(%{"name" => name} = spec, definition, context) do
-    case Atelier.Middleware.implementation(name) do
+    case Atelier.Middleware.Implementations.implementation(name) do
       nil -> nil
       module -> {module, config_for(spec, definition, context)}
     end
