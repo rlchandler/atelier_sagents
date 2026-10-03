@@ -26,6 +26,13 @@ conversion between those and the stored trace format is one thing rather than
 two that have to agree, so this package depends on `atelier_langchain` and lets
 it own that.
 
+## Where it runs
+
+It builds against `atelier_runner` — the part of Atelier that runs agents —
+not against `atelier`, so a sandbox with no database installs the adapter and
+the runner and nothing else. See
+[`docs/remote-runner.md`](https://github.com/rlchandler/atelier/blob/main/docs/remote-runner.md).
+
 ## Install
 
 ```elixir
