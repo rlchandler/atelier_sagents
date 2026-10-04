@@ -50,7 +50,7 @@ defmodule Atelier.Runtime.Sagents do
   @default_max_turns 8
 
   @impl Atelier.Runtime
-  def capabilities, do: %{modes: Atelier.Runtime.modes(), interrupts: true}
+  def capabilities, do: %{modes: Atelier.Runtime.modes(), interrupts: true, streaming: true}
 
   @impl Atelier.Runtime
   def run(%Definition{} = definition, input, opts \\ []) do
@@ -146,10 +146,17 @@ defmodule Atelier.Runtime.Sagents do
       a conversation id, a lazily-resolved correlation — which a stored
       definition cannot express.
     * `:middleware` — *replaces* the definition's list. A per-run override.
+    * `:on_event` — stream what the agent does (`Atelier.Runtime`): a
+      middleware carrying the streaming callbacks is added, and the model is
+      asked to stream unless `:model_opts` or the definition said not to.
+      A host executing the agent collects its callbacks with
+      `Sagents.Middleware.collect_callbacks/1`, as it already does for capture.
     * `:agent_mode`, `:max_turns`, `:replace_default_middleware`
   """
   @impl Atelier.Runtime
   def build(%Definition{} = definition, opts \\ []) do
+    opts = Atelier.Runtime.LangChain.Streaming.model_opts(opts, definition)
+
     with {:ok, model} <- Models.resolve(definition, opts) do
       attrs =
         %{
@@ -309,6 +316,15 @@ defmodule Atelier.Runtime.Sagents do
     |> capture_first()
     |> ensure_capture(definition, opts)
     |> stamp_node(opts)
+    |> with_streaming(opts)
+  end
+
+  # Last, so what it streams is what the stack produced.
+  defp with_streaming(entries, opts) do
+    case Keyword.get(opts, :on_event) do
+      nil -> entries
+      on_event -> entries ++ [{Atelier.Runtime.Sagents.Streaming, on_event: on_event}]
+    end
   end
 
   # Capture sees state before anything else mutates it, wherever the caller
@@ -337,7 +353,7 @@ defmodule Atelier.Runtime.Sagents do
   # cannot be omitted or set wrong at a construction site. Only the fields the
   # opts actually carry are applied, so a standalone agent run (no node opts)
   # is untouched.
-  @node_fields [:composition_run_id, :node_run_id, :iteration, :node_label]
+  @node_fields [:composition_run_id, :node_run_id, :iteration, :node_label, :stream_id]
 
   defp stamp_node(entries, opts) do
     case Keyword.take(opts, @node_fields) do
@@ -397,7 +413,9 @@ defmodule Atelier.Runtime.Sagents do
        composition_run_id: Keyword.get(opts, :composition_run_id),
        node_run_id: Keyword.get(opts, :node_run_id),
        iteration: Keyword.get(opts, :iteration),
-       node_label: Keyword.get(opts, :node_label)
+       node_label: Keyword.get(opts, :node_label),
+       # The stream the run is on, so a screen showing the trace can listen.
+       stream_id: Keyword.get(opts, :stream_id)
      )}
   end
 
