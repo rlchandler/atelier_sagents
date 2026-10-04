@@ -75,10 +75,24 @@ defmodule AtelierSagents.MixProject do
       # is one thing, not two that have to agree. `atelier_langchain` owns it.
       sibling(:atelier_langchain),
       {:sagents, "~> 0.7.0"},
-      {:langchain, "~> 0.4"},
+      langchain(),
       {:postgrex, ">= 0.0.0", only: :test},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}
     ]
+  end
+
+  # LangChain 0.14.4 drops streamed answer text from reasoning models that
+  # leave `reasoning_content` off answer chunks, or send it beside the first of
+  # them — both of which Grok does. A fork carries the fixes until a release
+  # does (brainlid/langchain#651, and one more commit on top). Overridden here
+  # as well as in `atelier_langchain`, because Sagents asks for LangChain too,
+  # and an override reaches only the packages beneath the one that declares it.
+  # Hex publishes no git dependency, so a published build keeps the requirement.
+  defp langchain do
+    case System.get_env("ATELIER_DEPS") do
+      "hex" -> {:langchain, "~> 0.4"}
+      _ -> {:langchain, github: "rlchandler/langchain", branch: "atelier-patches", override: true}
+    end
   end
 
   # The packages of this library depend on each other, and they are separate
