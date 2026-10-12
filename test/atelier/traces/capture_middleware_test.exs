@@ -12,6 +12,27 @@ if Code.ensure_loaded?(Sagents.State) do
 
     defp state(agent_id), do: State.new!(%{agent_id: agent_id, metadata: %{}})
 
+    describe "a failed model call's description" do
+      test "carries what the provider answered" do
+        error = %LangChain.LangChainError{
+          message: "Unexpected response",
+          original: %{"code" => "invalid-argument", "error" => "Duplicate function definition"}
+        }
+
+        assert Capture.describe_error(error) ==
+                 ~s(Unexpected response — "Duplicate function definition")
+      end
+
+      test "carries a transport failure, which is a struct and not a body" do
+        error = %LangChain.LangChainError{
+          message: "Request failed",
+          original: %Req.TransportError{reason: :timeout}
+        }
+
+        assert Capture.describe_error(error) == "Request failed — timeout"
+      end
+    end
+
     test "a top-level agent is not delegated work" do
       refute Capture.delegated?(state("agent-1"), %{agent_id: "agent-1"})
     end
