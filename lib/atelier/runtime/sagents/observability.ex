@@ -141,7 +141,7 @@ defmodule Atelier.Runtime.Sagents.Observability do
           "error",
           Map.merge(model_meta(chain), %{
             "source" => "llm",
-            "message" => truncate(describe(error))
+            "message" => truncate(describe_error(error))
           })
         )
       end,
@@ -281,12 +281,23 @@ defmodule Atelier.Runtime.Sagents.Observability do
       fallback
   end
 
-  defp describe(reason) when is_binary(reason), do: reason
+  @doc false
+  # Public for its tests. What a failed model call says, for its trace: the
+  # error's message, and what the provider answered. `original` is a decoded
+  # body (a plain map) when the provider answered, or an exception struct,
+  # such as `Req.TransportError`, when it never did; a struct has no Access.
+  def describe_error(reason) when is_binary(reason), do: reason
 
-  defp describe(%{message: message} = error) when is_binary(message) do
+  def describe_error(%{message: message} = error) when is_binary(message) do
     case Map.get(error, :original) do
       detail when is_binary(detail) ->
         message <> " — " <> detail
+
+      %{__exception__: true} = exception ->
+        message <> " — " <> Exception.message(exception)
+
+      %{__struct__: _} = struct ->
+        message <> " — " <> inspect(struct)
 
       %{} = original ->
         message <> " — " <> inspect(original["error"] || original["message"] || original)
@@ -296,7 +307,7 @@ defmodule Atelier.Runtime.Sagents.Observability do
     end
   end
 
-  defp describe(reason), do: inspect(reason)
+  def describe_error(reason), do: inspect(reason)
 
   defp stringify(map) when is_map(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
   defp stringify(other), do: other
